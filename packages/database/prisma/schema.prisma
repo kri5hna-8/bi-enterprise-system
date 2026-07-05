@@ -1,0 +1,912 @@
+// Enterprise Reporting & Business Intelligence System - Database Schema
+// PostgreSQL Database with Prisma ORM
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS ====================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING
+}
+
+enum RoleType {
+  SUPER_ADMIN
+  ADMIN
+  EXECUTIVE
+  BUSINESS_ANALYST
+  MANAGER
+  DEPARTMENT_HEAD
+  READ_ONLY
+}
+
+enum ReportType {
+  ANALYTICAL
+  OPERATIONAL
+  EXECUTIVE
+  FINANCIAL
+  SALES
+  MARKETING
+  HR
+  INVENTORY
+}
+
+enum ReportFormat {
+  PDF
+  EXCEL
+  CSV
+  PRINT
+}
+
+enum ScheduleFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+  CUSTOM
+}
+
+enum NotificationType {
+  SUCCESS
+  ERROR
+  WARNING
+  INFO
+  REPORT_COMPLETED
+  EXPORT_COMPLETED
+  SCHEDULE_REMINDER
+  SYSTEM_ALERT
+}
+
+enum ExportStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum DataSourceType {
+  DATABASE
+  API
+  CSV
+  EXCEL
+  GOOGLE_SHEETS
+  SNOWFLAKE
+  BIGQUERY
+}
+
+enum ChartType {
+  BAR
+  LINE
+  AREA
+  PIE
+  DONUT
+  SCATTER
+  HEATMAP
+  TREEMAP
+  GAUGE
+  RADAR
+  BUBBLE
+  FUNNEL
+  WATERFALL
+}
+
+// ==================== BASE MODELS ====================
+
+model BaseModel {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("base_models")
+}
+
+// ==================== ORGANIZATIONS ====================
+
+model Organization {
+  id          String  @id @default(uuid())
+  name        String
+  slug        String  @unique
+  domain      String?
+  logo        String?
+  address     String?
+  city        String?
+  state       String?
+  country     String?
+  postalCode  String?
+  phone       String?
+  email       String?
+  website     String?
+  isActive    Boolean @default(true)
+  settings    Json?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  users               User[]
+  departments         Department[]
+  dataSources         DataSource[]
+  reports             Report[]
+  dashboards          Dashboard[]
+  kpis                KPI[]
+  schedules           ScheduledReport[]
+  exports             Export[]
+  activityLogs        ActivityLog[]
+  auditLogs           AuditLog[]
+  systemSettings      SystemSetting[]
+
+  @@map("organizations")
+}
+
+// ==================== DEPARTMENTS ====================
+
+model Department {
+  id              String  @id @default(uuid())
+  name            String
+  code            String
+  description     String?
+  managerId       String?
+  organizationId  String
+  parentId        String?
+  isActive        Boolean @default(true)
+  budget          Decimal? @db.Decimal(15, 2)
+  costCenter      String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parent          Department?  @relation("DepartmentHierarchy", fields: [parentId], references: [id])
+  children        Department[] @relation("DepartmentHierarchy")
+  manager         User?        @relation(fields: [managerId], references: [id])
+  employees       Employee[]
+  kpis            KPI[]
+  reports         Report[]
+  dashboardWidgets DashboardWidget[]
+
+  @@unique([organizationId, code])
+  @@map("departments")
+}
+
+// ==================== ROLES & PERMISSIONS ====================
+
+model Role {
+  id          String    @id @default(uuid())
+  name        RoleType  @unique
+  displayName String
+  description String?
+  isSystem    Boolean   @default(false)
+  priority    Int       @default(0)
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  users       User[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  resource    String  // e.g., 'reports', 'users', 'kpis'
+  action      String  // e.g., 'create', 'read', 'update', 'delete'
+  description String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  permissionId String
+  conditions   Json?      // Additional conditions for granular access
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// ==================== USERS & AUTHENTICATION ====================
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String
+  firstName       String
+  lastName        String
+  avatar          String?
+  phone           String?
+  status          UserStatus @default(PENDING)
+  emailVerified   Boolean   @default(false)
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+  
+  organizationId  String
+  roleId          String
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  // Relations
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  role            Role         @relation(fields: [roleId], references: [id])
+  sessions        Session[]
+  refreshTokens   RefreshToken[]
+  employee        Employee?
+  reports         Report[]        @relation("ReportCreator")
+  assignedReports Report[]        @relation("ReportAssignee")
+  bookmarks       ReportBookmark[]
+  savedFilters    SavedFilter[]
+  notifications   Notification[]
+  activityLogs    ActivityLog[]
+  auditLogs       AuditLog[]
+
+  @@map("users")
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String
+  token        String   @unique
+  ip           String?
+  userAgent    String?
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("sessions")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  isUsed    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+model PasswordReset {
+  id        String   @id @default(uuid())
+  email     String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@map("password_resets")
+}
+
+// ==================== EMPLOYEES ====================
+
+model Employee {
+  id             String    @id @default(uuid())
+  employeeCode   String
+  userId         String    @unique
+  departmentId   String
+  jobTitle       String?
+  managerId      String?
+  hireDate       DateTime?
+  terminationDate DateTime?
+  salary         Decimal?  @db.Decimal(15, 2)
+  commissionRate Decimal?  @db.Decimal(5, 4)
+  isActive       Boolean   @default(true)
+  metadata       Json?
+  
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department     Department    @relation(fields: [departmentId], references: [id])
+  manager        Employee?     @relation("EmployeeHierarchy", fields: [managerId], references: [id])
+  subordinates   Employee[]    @relation("EmployeeHierarchy")
+  salesRecords   Sale[]
+
+  @@unique([employeeCode])
+  @@map("employees")
+}
+
+// ==================== DATA SOURCES ====================
+
+model DataSource {
+  id            String        @id @default(uuid())
+  name          String
+  type          DataSourceType
+  connection    Json          // Encrypted connection details
+  schema        Json?         // Schema definitions
+  isActive      Boolean       @default(true)
+  lastSyncAt    DateTime?
+  syncFrequency Int?          // In minutes
+  organizationId String
+  
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Relations
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  datasets      Dataset[]
+
+  @@map("data_sources")
+}
+
+model Dataset {
+  id           String     @id @default(uuid())
+  name         String
+  description  String?
+  query        String?
+  schema       Json?
+  refreshRate  Int?       // In minutes
+  lastRefresh  DateTime?
+  dataSourceId String
+  
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  // Relations
+  dataSource   DataSource @relation(fields: [dataSourceId], references: [id], onDelete: Cascade)
+  analytics    Analytics[]
+
+  @@map("datasets")
+}
+
+// ==================== KPIs ====================
+
+model KPI {
+  id              String   @id @default(uuid())
+  name            String
+  code            String
+  description     String?
+  formula         String?
+  calculation     Json?    // Calculation logic
+  targetValue     Decimal? @db.Decimal(20, 4)
+  warningThreshold Decimal? @db.Decimal(20, 4)
+  criticalThreshold Decimal? @db.Decimal(20, 4)
+  unit            String?
+  format          String?  // percentage, currency, number
+  direction       String?  // higher_is_better, lower_is_better
+  dataSource      String?
+  aggregation     String?  // sum, avg, count, min, max
+  timeGranularity String?  // daily, weekly, monthly, quarterly, yearly
+  isActive        Boolean  @default(true)
+  organizationId  String
+  departmentId    String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  department      Department?      @relation(fields: [departmentId], references: [id])
+  values          KPIValue[]
+  dashboardWidgets DashboardWidget[]
+
+  @@unique([organizationId, code])
+  @@map("kpis")
+}
+
+model KPIValue {
+  id          String   @id @default(uuid())
+  kpiId       String
+  value       Decimal  @db.Decimal(20, 4)
+  period      String   // e.g., '2024-01', '2024-Q1'
+  periodStart DateTime
+  periodEnd   DateTime
+  metadata    Json?
+  
+  createdAt   DateTime @default(now())
+
+  // Relations
+  kpi         KPI      @relation(fields: [kpiId], references: [id], onDelete: Cascade)
+
+  @@unique([kpiId, period])
+  @@index([kpiId, period])
+  @@map("kpi_values")
+}
+
+// ==================== REPORTS ====================
+
+model Report {
+  id            String       @id @default(uuid())
+  title         String
+  description   String?
+  type          ReportType
+  content       Json         // Report structure and data
+  filters       Json?        // Default filters
+  parameters    Json?        // Report parameters
+  isTemplate    Boolean      @default(false)
+  isPublic      Boolean      @default(false)
+  version       Int          @default(1)
+  status        String       @default("draft") // draft, published, archived
+  
+  organizationId String
+  createdById   String
+  assignedToId  String?
+  departmentId  String?
+  
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  publishedAt   DateTime?
+
+  // Relations
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy     User           @relation("ReportCreator", fields: [createdById], references: [id])
+  assignedTo    User?          @relation("ReportAssignee", fields: [assignedToId], references: [id])
+  department    Department?    @relation(fields: [departmentId], references: [id])
+  template      ReportTemplate?
+  schedules     ScheduledReport[]
+  exports       Export[]
+  bookmarks     ReportBookmark[]
+  analytics     Analytics[]
+  dashboardWidgets DashboardWidget[]
+
+  @@map("reports")
+}
+
+model ReportTemplate {
+  id          String   @id @default(uuid())
+  reportId    String   @unique
+  template    Json     // Template configuration
+  variables   Json?    // Template variables
+  preview     String?  // Preview image URL
+  category    String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  report      Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("report_templates")
+}
+
+model ReportBookmark {
+  id          String   @id @default(uuid())
+  userId      String
+  reportId    String
+  notes       String?
+  sortOrder   Int      @default(0)
+  
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  report      Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, reportId])
+  @@map("report_bookmarks")
+}
+
+// ==================== SCHEDULED REPORTS ====================
+
+model ScheduledReport {
+  id             String           @id @default(uuid())
+  name           String
+  description    String?
+  frequency      ScheduleFrequency
+  cronExpression String?
+  dayOfWeek      Int?             // 0-6 for weekly
+  dayOfMonth     Int?             // 1-31 for monthly
+  time           String           // HH:MM format
+  timezone       String           @default("UTC")
+  recipients     Json             // Array of email addresses
+  format         ReportFormat
+  filters        Json?
+  parameters     Json?
+  isActive       Boolean          @default(true)
+  lastRunAt      DateTime?
+  nextRunAt      DateTime?
+  lastStatus     String?
+  lastError      String?
+  
+  organizationId String
+  reportId       String
+  
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  // Relations
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  report         Report           @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  history        ScheduleHistory[]
+
+  @@map("scheduled_reports")
+}
+
+model ScheduleHistory {
+  id              String         @id @default(uuid())
+  scheduledReportId String
+  scheduledAt     DateTime
+  executedAt      DateTime?
+  status          String         // pending, running, completed, failed
+  duration        Int?           // In seconds
+  recipientCount  Int?
+  fileSize        Int?           // In bytes
+  error           String?
+  logs            Json?
+  
+  createdAt       DateTime       @default(now())
+
+  scheduledReport ScheduledReport @relation(fields: [scheduledReportId], references: [id], onDelete: Cascade)
+
+  @@index([scheduledReportId])
+  @@map("schedule_history")
+}
+
+// ==================== DASHBOARDS ====================
+
+model Dashboard {
+  id             String   @id @default(uuid())
+  name           String
+  description    String?
+  layout         Json     // Dashboard layout configuration
+  isDefault      Boolean  @default(false)
+  isPublic       Boolean  @default(false)
+  refreshRate    Int?     // In seconds
+  organizationId String
+  
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  widgets        DashboardWidget[]
+
+  @@map("dashboards")
+}
+
+model DashboardWidget {
+  id          String   @id @default(uuid())
+  dashboardId String
+  reportId    String?
+  kpiId       String?
+  type        String   // chart, kpi, table, text, map
+  config      Json     // Widget configuration
+  position    Json     // { x, y, w, h }
+  style       Json?    // Additional styling
+  sortOrder   Int      @default(0)
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  dashboard   Dashboard @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  report      Report?   @relation(fields: [reportId], references: [id])
+  kpi         KPI?      @relation(fields: [kpiId], references: [id])
+  department  Department? @relation(fields: [departmentId], references: [id])
+  departmentId String?
+
+  @@index([dashboardId])
+  @@map("dashboard_widgets")
+}
+
+// ==================== ANALYTICS ====================
+
+model Analytics {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  type        String   // trend, comparison, forecast, correlation, regression
+  query       Json     // Analytics query configuration
+  result      Json?    // Cached result
+  cacheTtl    Int?     // Cache TTL in seconds
+  datasetId   String?
+  reportId    String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  dataset     Dataset? @relation(fields: [datasetId], references: [id])
+  report      Report?  @relation(fields: [reportId], references: [id])
+
+  @@map("analytics")
+}
+
+// ==================== EXPORTS ====================
+
+model Export {
+  id           String       @id @default(uuid())
+  name         String
+  format       ReportFormat
+  status       ExportStatus @default(PENDING)
+  fileUrl      String?
+  fileSize     Int?
+  filters      Json?
+  parameters   Json?
+  error        String?
+  
+  organizationId String
+  reportId     String
+  userId       String
+  
+  createdAt    DateTime     @default(now())
+  completedAt  DateTime?
+
+  // Relations
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  report       Report       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([organizationId, status])
+  @@index([reportId])
+  @@map("exports")
+}
+
+// ==================== FILTERS ====================
+
+model SavedFilter {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  filters     Json     // Filter configuration
+  userId      String
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("saved_filters")
+}
+
+// ==================== NOTIFICATIONS ====================
+
+model Notification {
+  id          String           @id @default(uuid())
+  type        NotificationType
+  title       String
+  message     String
+  data        Json?
+  isRead      Boolean          @default(false)
+  readAt      DateTime?
+  userId      String
+  
+  createdAt   DateTime         @default(now())
+
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ==================== SALES DATA ====================
+
+model Sale {
+  id              String    @id @default(uuid())
+  orderNumber     String    @unique
+  customerId      String?
+  productId       String?
+  employeeId      String
+  quantity        Int
+  unitPrice       Decimal   @db.Decimal(15, 2)
+  discount        Decimal   @default(0) @db.Decimal(15, 2)
+  tax             Decimal   @default(0) @db.Decimal(15, 2)
+  totalAmount     Decimal   @db.Decimal(15, 2)
+  costAmount      Decimal?  @db.Decimal(15, 2)
+  profit          Decimal?  @db.Decimal(15, 2)
+  status          String    @default("completed")
+  region          String?
+  country         String?
+  saleDate        DateTime
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relations
+  employee        Employee  @relation(fields: [employeeId], references: [id])
+  customer        Customer? @relation(fields: [customerId], references: [id])
+  product         Product?  @relation(fields: [productId], references: [id])
+  saleItems       SaleItem[]
+
+  @@index([saleDate])
+  @@index([employeeId])
+  @@index([region])
+  @@index([country])
+  @@map("sales")
+}
+
+model SaleItem {
+  id          String   @id @default(uuid())
+  saleId      String
+  productId   String?
+  description String?
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(15, 2)
+  discount    Decimal  @default(0) @db.Decimal(15, 2)
+  total       Decimal  @db.Decimal(15, 2)
+  
+  createdAt   DateTime @default(now())
+
+  sale        Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product? @relation(fields: [productId], references: [id])
+
+  @@map("sale_items")
+}
+
+model Customer {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  email       String?
+  phone       String?
+  company     String?
+  address     String?
+  city        String?
+  state       String?
+  country     String?
+  postalCode  String?
+  type        String?  // individual, corporate, government
+  industry    String?
+  segment     String?  // enterprise, mid-market, smb
+  revenue     Decimal? @db.Decimal(15, 2)
+  employees   Int?
+  rating      Int?     // 1-5
+  isActive    Boolean  @default(true)
+  notes       String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sales       Sale[]
+  contacts    CustomerContact[]
+
+  @@map("customers")
+}
+
+model CustomerContact {
+  id          String   @id @default(uuid())
+  customerId  String
+  name        String
+  email       String?
+  phone       String?
+  title       String?
+  isPrimary   Boolean  @default(false)
+  
+  createdAt   DateTime @default(now())
+
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@map("customer_contacts")
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  category    String?
+  subcategory String?
+  unitPrice   Decimal  @db.Decimal(15, 2)
+  costPrice   Decimal? @db.Decimal(15, 2)
+  unit        String?  // piece, kg, liter, box
+  weight      Decimal? @db.Decimal(10, 3)
+  dimensions  Json?    // { length, width, height }
+  isActive    Boolean  @default(true)
+  imageUrl    String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sales       Sale[]
+  saleItems   SaleItem[]
+
+  @@index([category])
+  @@map("products")
+}
+
+// ==================== ACTIVITY & AUDIT LOGS ====================
+
+model ActivityLog {
+  id             String   @id @default(uuid())
+  action         String
+  entity         String
+  entityId       String?
+  oldData        Json?
+  newData        Json?
+  ipAddress      String?
+  userAgent      String?
+  userId         String
+  organizationId String
+  
+  createdAt      DateTime @default(now())
+
+  user           User        @relation(fields: [userId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([entity, entityId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid())
+  event          String   // e.g., 'user.login', 'report.created', 'data.exported'
+  severity       String   @default("info") // debug, info, warning, error, critical
+  message        String
+  userId         String?
+  userEmail      String?
+  ipAddress      String?
+  userAgent      String?
+  requestPath    String?
+  requestMethod  String?
+  statusCode     Int?
+  duration       Int?     // In milliseconds
+  metadata       Json?
+  organizationId String?
+  
+  createdAt      DateTime @default(now())
+
+  @@index([event])
+  @@index([severity])
+  @@index([createdAt])
+  @@index([organizationId])
+  @@map("audit_logs")
+}
+
+// ==================== SYSTEM SETTINGS ====================
+
+model SystemSetting {
+  id             String       @id @default(uuid())
+  key            String       @unique
+  value          Json
+  description    String?
+  category       String?
+  isEncrypted    Boolean      @default(false)
+  organizationId String?
+  
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("system_settings")
+}
+
+// ==================== SEARCH & INDEXES ====================
+
+// Additional indexes for performance optimization
+model SearchIndex {
+  id        String   @id @default(uuid())
+  entity    String
+  entityId  String
+  content   String   // Full-text searchable content
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([entity, entityId])
+  @@index([entity])
+  @@index([content])
+  @@map("search_indices")
+}
